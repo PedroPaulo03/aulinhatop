@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 # Configuração do Modelo Gemini
 # ==============================================================================
 MODELO_PADRAO = "gemini-4-hydrogen"
+MODELO_FALLBACK = "gemini-3.5-flash-lite"
 
 
 class ResultadoDigitalizacao(BaseModel):
@@ -95,14 +96,28 @@ def _chamar_gemini_com_retry(
             )
         except Exception as e:
             ultimo_erro = e
-            if _eh_erro_transitorio(e) and tentativa < max_tentativas:
-                atraso = espera_base * (2 ** (tentativa - 1)) + random.uniform(0.2, 0.8)
-                logging.warning(
-                    f"Erro transitório no Gemini (tentativa {tentativa}/{max_tentativas}): {e}. "
-                    f"Tentando novamente em {atraso:.1f}s..."
-                )
-                time.sleep(atraso)
-                continue
+            if _eh_erro_transitorio(e):
+                if tentativa < max_tentativas:
+                    atraso = espera_base * (2 ** (tentativa - 1)) + random.uniform(0.2, 0.8)
+                    logging.warning(
+                        f"Erro transitório no Gemini (tentativa {tentativa}/{max_tentativas}): {e}. "
+                        f"Tentando novamente em {atraso:.1f}s..."
+                    )
+                    time.sleep(atraso)
+                    continue
+                if modelo != MODELO_FALLBACK:
+                    logging.warning(
+                        f"{modelo} indisponível após {max_tentativas} tentativas; "
+                        f"usando fallback {MODELO_FALLBACK}."
+                    )
+                    try:
+                        return client.models.generate_content(
+                            model=MODELO_FALLBACK,
+                            contents=contents,
+                            config=config,
+                        )
+                    except Exception as e_fb:
+                        raise _tratar_erro_gemini(e_fb) from e_fb
             raise _tratar_erro_gemini(e) from e
 
     raise _tratar_erro_gemini(ultimo_erro)

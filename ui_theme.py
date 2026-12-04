@@ -1,6 +1,5 @@
 import json
 import streamlit as st
-import streamlit.components.v1 as components
 
 
 def aplicar_estilo() -> None:
@@ -385,7 +384,7 @@ def injetar_js_interativo() -> None:
     - Atalho Ctrl+Enter / Cmd+Enter para acionar o botão principal de processamento.
     - Suavização de rolagem.
     """
-    components.html(
+    st.iframe(
         """
         <script>
         (function() {
@@ -425,7 +424,7 @@ def botao_copiar_js(texto: str, label: str = "Copiar código", btn_id: str = "co
     label_json = json.dumps(label)
     safe_id = "".join(c for c in btn_id if c.isalnum() or c == "_")
 
-    components.html(
+    st.iframe(
         f"""
         <div style="margin: 0; padding: 2px 0;">
             <button id="{safe_id}" type="button" style="
