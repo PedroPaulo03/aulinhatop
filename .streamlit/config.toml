@@ -1,10 +1,13 @@
 [theme]
-base="light"
-primaryColor="#003485"
-secondaryBackgroundColor="#d2ddff"
+base = "light"
+primaryColor = "#2563EB"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#EEF2FF"
+textColor = "#0F172A"
+font = "sans serif"
 
 [client]
 toolbarMode = "viewer"
 
 [server]
-runOnSave = true 
+runOnSave = true

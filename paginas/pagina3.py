@@ -1,114 +1,171 @@
-import streamlit as st
+import base64
 from datetime import datetime
-import base64 # Esta linha também na coluna zero
+import streamlit as st
 
-# Esta linha também na coluna zero
-from funcoes import (
-    conectar_firebase
-    )
-
-# Esta linha também na coluna zero
-st.title("Visualize o Histórico de Códigos Feitos!")
+from funcoes import conectar_firebase
+from ui_theme import botao_copiar_js
 
 
-# Tudo dentro deste 'if' deve estar indentado uma vez
-if st.user: 
-    #with st.sidebar:
-        #if st.button("Logout", type="secondary"):
-            #st.logout()
-    # Tudo dentro deste 'if' deve estar indentado uma vez
+def _formatar_doc_id(doc_id: str) -> tuple[datetime | None, str]:
+    for fmt in ("%Y%m%d%H%M%S%f", "%Y%m%d%H%M%S"):
+        try:
+            dt = datetime.strptime(doc_id, fmt)
+            return dt, dt.strftime("%d/%m/%Y às %H:%M:%S")
+        except ValueError:
+            continue
+    return None, doc_id
+
+
+st.markdown(
+    """
+    <div class="hero-banner">
+        <div class="hero-badge">📜 Histórico na Nuvem</div>
+        <h1 class="hero-title">Suas digitalizações salvas</h1>
+        <p class="hero-subtitle">
+            Consulte imagens anteriores, visualize fórmulas renderizadas e copie ou baixe
+            seus códigos em LaTeX e Markdown a qualquer momento.
+        </p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+if st.user and st.user.is_logged_in:
     db = conectar_firebase()
-    colecao = 'usuarios2'
-    referencia = db.collection(colecao).document(st.user.email).collection('saidas')
-
+    colecao = "usuarios2"
+    referencia = db.collection(colecao).document(st.user.email).collection("saidas")
     saidas = list(referencia.stream())
-    # Tudo dentro deste 'if' deve estar indentado duas vezes
-    if saidas: 
-        lista_ids_saidas = []
-        lista_docs_ids = []
-        # Tudo dentro deste 'for' deve estar indentado três vezes
+
+    if saidas:
+        itens = []
         for doc in saidas:
-            id = doc.id
-            # Tudo dentro deste 'try' deve estar indentado quatro vezes
-            try:
-                # Converte string para datetime
-                dt = datetime.strptime(id, "%Y%m%d%H%M%S")
+            dados = doc.to_dict() or {}
+            dt, legivel = _formatar_doc_id(doc.id)
+            nome_arq = dados.get("nome_arquivo")
+            rotulo = f"📅 {legivel}" + (f" — {nome_arq}" if nome_arq else "")
+            itens.append(
+                {
+                    "id": doc.id,
+                    "dt": dt or datetime.min,
+                    "rotulo": rotulo,
+                    "dados": dados,
+                }
+            )
 
-                # Formata para string legível
-                legivel = dt.strftime("%d/%m/%Y %H:%M:%S")
-                lista_ids_saidas.append(f'Feito em: {legivel}')
-                lista_docs_ids.append(id)
+        # Mais recentes primeiro
+        itens.sort(key=lambda x: x["dt"], reverse=True)
 
-            # Tudo dentro deste 'except' deve estar indentado quatro vezes
-            except Exception as e:
-                # É bom logar ou exibir este erro para depuração
-                st.error(f'Erro ao transformar a data em formato legível para o ID {id}: {e}')
-            
-        # Esta linha deve estar indentada duas vezes (fora do for)
-        visualizacao = st.selectbox(
-            'Selecione uma saída para visualizar',
-            options=lista_ids_saidas if lista_ids_saidas else ["Nenhuma saída disponível"]
+        selecionado = st.selectbox(
+            "Selecione uma digitalização para visualizar",
+            options=itens,
+            format_func=lambda item: item["rotulo"],
         )
 
-        # Tudo dentro deste 'if' deve estar indentado duas vezes
-        if visualizacao != "Nenhuma saída disponível":
-            # Tudo dentro deste 'if' deve estar indentado três vezes
-            # Em vez de usar index(), use dict para mapear o id legível para o id real do documento
-            mapa_saidas = dict(zip(lista_ids_saidas, lista_docs_ids))
-            doc_id_real = mapa_saidas[visualizacao]
+        if selecionado:
+            documento = selecionado["dados"]
+            modelo_reg = documento.get("modelo", "Não informado")
+            codigo_latex = documento.get("saida_latex", "")
+            codigo_markdown = documento.get("saida_markdown", "")
+            imagem_base64 = documento.get("imagem")
 
-            # Tudo dentro deste 'if' deve estar indentado três vezes
-            if st.button('Visualizar'):
-                # Cria **3 COLUNAS** para acomodar a imagem, LaTeX e Markdown
-                # Indentado quatro vezes
-                col1, col2, col3 = st.columns(3) 
+            st.markdown(
+                f"""
+                <div class="stat-grid">
+                    <div class="stat-card">
+                        <div class="stat-label">Total no histórico</div>
+                        <div class="stat-value">{len(itens)}</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Modelo utilizado</div>
+                        <div class="stat-value" style="font-size: 0.98rem;">{modelo_reg}</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Tamanho LaTeX</div>
+                        <div class="stat-value">{len(codigo_latex):,} chars</div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
-                # Indentado quatro vezes
-                documento = (
-                    db.collection(colecao)
-                    .document(st.user.email)
-                    .collection('saidas')
-                    .document(doc_id_real)
-                    .get()
-                    .to_dict()
+            col_img, col_cod = st.columns([1, 1.35], gap="large")
+
+            with col_img:
+                st.markdown("#### 🖼️ Imagem Original")
+                if imagem_base64:
+                    try:
+                        imagem_bytes = base64.b64decode(imagem_base64)
+                        st.image(imagem_bytes, caption="Imagem enviada", width="stretch")
+                    except Exception as e:
+                        st.error(f"Erro ao decodificar a imagem: {e}")
+                else:
+                    st.info("Nenhuma imagem salva para este registro.")
+
+            with col_cod:
+                tab_prev, tab_tex, tab_md = st.tabs(
+                    ["👁️ Renderizado", "📐 LaTeX", "📝 Markdown"]
                 )
 
-                # Indentado quatro vezes
-                with col1: # Nova coluna para a imagem
-                    # Tudo dentro deste 'with' deve estar indentado cinco vezes
-                    st.header('Imagem Original')
-                    imagem_base64 = documento.get("imagem") # Tenta pegar a imagem em base64
-                    # Tudo dentro deste 'if' deve estar indentado seis vezes
-                    if imagem_base64:
-                        # Tudo dentro deste 'try' deve estar indentado sete vezes
-                        try:
-                            # Decodifica a string base64 de volta para bytes
-                            imagem_bytes_decoded = base64.b64decode(imagem_base64)
-                            st.image(imagem_bytes_decoded, caption='Imagem Upada')
-                        # Tudo dentro deste 'except' deve estar indentado sete vezes
-                        except Exception as e:
-                            st.error(f"Erro ao decodificar a imagem: {e}")
-                    # Tudo dentro deste 'else' deve estar indentado seis vezes
+                with tab_prev:
+                    if codigo_markdown:
+                        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+                        st.markdown(codigo_markdown)
+                        st.markdown("</div>", unsafe_allow_html=True)
                     else:
-                        st.info("Nenhuma imagem encontrada para este registro.")
+                        st.info("Conteúdo Markdown não encontrado.")
 
-                # Indentado quatro vezes
-                with col2: # Coluna para LaTeX (agora a segunda)
-                    # Tudo dentro deste 'with' deve estar indentado cinco vezes
-                    st.header('Código LaTeX')
-                    codigo_latex = documento.get("saida_latex", "Não encontrado")
-                    st.code(codigo_latex, language='latex') # Adicionado 'language' para melhor destaque
+                with tab_tex:
+                    c1, c2 = st.columns(2)
+                    with c1:
+                        botao_copiar_js(
+                            codigo_latex,
+                            label="Copiar LaTeX",
+                            btn_id=f"hist_tex_{selecionado['id']}",
+                        )
+                    with c2:
+                        st.download_button(
+                            label="Baixar .tex",
+                            data=codigo_latex,
+                            file_name=f"digitalizacao_{selecionado['id']}.tex",
+                            mime="application/x-tex",
+                            width="stretch",
+                            key=f"dl_tex_{selecionado['id']}",
+                            icon=":material/download:",
+                        )
+                    st.code(codigo_latex or "Não encontrado", language="latex", line_numbers=True, height=340)
 
-                # Indentado quatro vezes
-                with col3: # Coluna para Markdown (agora a terceira)
-                    # Tudo dentro deste 'with' deve estar indentado cinco vezes
-                    st.header('Código Markdown')
-                    codigo_markdown = documento.get("saida_markdown", "Não encontrado")
-                    st.code(codigo_markdown, language='markdown') # Adicionado 'language' para melhor destaque
-    # Tudo dentro deste 'else' (do if saidas:) deve estar indentado uma vez
-    else: # Caso o usuário logado não tenha nenhuma saída ainda
-        st.info('Você ainda não carregou nenhuma imagem ou não há histórico disponível.')
-# Tudo dentro deste 'else' (do if st.user:) deve estar indentado uma vez
-else: # Caso o usuário não esteja logado
-    st.warning('Por favor, faça login para visualizar seu histórico.')
-
+                with tab_md:
+                    c1, c2 = st.columns(2)
+                    with c1:
+                        botao_copiar_js(
+                            codigo_markdown,
+                            label="Copiar Markdown",
+                            btn_id=f"hist_md_{selecionado['id']}",
+                        )
+                    with c2:
+                        st.download_button(
+                            label="Baixar .md",
+                            data=codigo_markdown,
+                            file_name=f"digitalizacao_{selecionado['id']}.md",
+                            mime="text/markdown",
+                            width="stretch",
+                            key=f"dl_md_{selecionado['id']}",
+                            icon=":material/download:",
+                        )
+                    st.code(codigo_markdown or "Não encontrado", language="markdown", line_numbers=True, height=340)
+    else:
+        st.markdown(
+            """
+            <div class="section-card" style="text-align: center; padding: 2.2rem;">
+                <p style="font-size: 1.6rem; margin: 0 0 0.4rem 0;">🗂️</p>
+                <p class="section-title">Seu histórico ainda está vazio</p>
+                <p class="section-caption">
+                    Vá até a aba <strong>Transformação</strong>, envie uma imagem e clique em processar
+                    para ver suas digitalizações salvas aqui.
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+else:
+    st.warning("Por favor, faça login para visualizar seu histórico.")

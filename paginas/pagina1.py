@@ -1,151 +1,226 @@
+import re
 import streamlit as st
-import numpy as np
-from funcoes import(
-    generate,
-    gerar_markdown,
-    estruturar_latex,
-    estruturar_markdown,
-    gerar_estruturado,
-    salvar_saidas # <--- ADIÇÃO: Importa a função para salvar no Firebase
+
+from funcoes import MODELO_PADRAO, gerar_estruturado, salvar_saidas
+from ui_theme import botao_copiar_js
+
+
+def _contar_equacoes(texto_md: str) -> int:
+    blocos = re.findall(r"\$\$.*?\$\$", texto_md, flags=re.DOTALL)
+    sem_blocos = re.sub(r"\$\$.*?\$\$", "", texto_md, flags=re.DOTALL)
+    inlines = re.findall(r"\$[^$\n]+?\$", sem_blocos)
+    return len(blocos) + len(inlines)
+
+
+st.markdown(
+    """
+    <div class="hero-banner">
+        <div class="hero-badge">✍️ Gemini 4 Hydrogen</div>
+        <h1 class="hero-title">Transforme seus textos escritos em formato LaTeX</h1>
+        <p class="hero-subtitle">
+            Pensado para monitores, professores, alunos e pesquisadores: envie fotos de anotações
+            feitas à mão no papel, quadro ou tablet com fórmulas matemáticas e receba o código pronto.
+        </p>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
-from typing import List
 
-st.set_page_config(layout = "wide")
-
-st.title("✍️ Transforme seus textos escritos em formato LaTeX")
-st.info("Instruções: Este app foi pensando para atenter as seguintes pessoas: o monitor, professor, aluno e pesquisador que ao fazer algo de maneira escrita na mão grande no papel, quadro ou tablet, que contenha fórmulas matemáticas dutante o texto e tem interesse em digitalizar o arquivo, passando assim para o formato LateX, e é nessa prte que entramos, preparamos a escrita no LateX para você.")
-
+for chave, valor_padrao in {
+    "resultado_latex": "",
+    "resultado_markdown": "",
+    "resultado_paginas": 0,
+}.items():
+    if chave not in st.session_state:
+        st.session_state[chave] = valor_padrao
 
 imagens_carregadas = st.file_uploader(
-    "Selecione uma imagem (.png, .jpeg, .jpg) )",
+    "Selecione uma ou mais imagens (.png, .jpeg, .jpg)",
     type=["png", "jpeg", "jpg"],
-    accept_multiple_files=True
+    accept_multiple_files=True,
 )
 
-if imagens_carregadas is None or len(imagens_carregadas) == 0:
-    st.info("Por favor, carregue uma imagem para começar.")
+if not imagens_carregadas:
+    st.markdown(
+        """
+        <div class="section-card" style="text-align: center; padding: 2rem;">
+            <p style="font-size: 1.5rem; margin: 0 0 0.4rem 0;">📄</p>
+            <p class="section-title">Por favor, carregue uma imagem para começar</p>
+            <p class="section-caption">
+                Dica: depois de enviar, você também pode usar <strong>Ctrl + Enter</strong> para processar.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+else:
+    col1, col2 = st.columns([1.1, 1], gap="large")
 
-col1, col2 = st.columns(2)
-
-# Variável para armazenar os bytes da imagem visualizada no preview
-imagem_bytes_para_preview = None # <--- ADIÇÃO: Inicializa a variável
-
-with col1:
-    # <--- CORREÇÃO AQUI: A condição 'imagens_carregadas is True' está incorreta para listas.
-    if imagens_carregadas: # Verifica se a lista de imagens carregadas não está vazia ou None
-        st.subheader('Pré-visualização da imagem')
-        imagem_visualizada = st.selectbox(label='Selecione a imagem para pré-visualização',
-                                        format_func=lambda img: img.name if img else "Arquivo desconhecido",
-                                        options = imagens_carregadas, index = 0, label_visibility='hidden')
+    with col1:
+        st.subheader("🖼️ Pré-visualização da imagem")
+        imagem_visualizada = st.selectbox(
+            label="Selecione a imagem para pré-visualização",
+            format_func=lambda img: img.name if img else "Arquivo desconhecido",
+            options=imagens_carregadas,
+            index=0,
+            label_visibility="hidden",
+        )
         if imagem_visualizada is not None:
-            imagem_bytes_para_preview = imagem_visualizada.getvalue() # Armazena os bytes da imagem selecionada para preview
-            st.image(imagem_bytes_para_preview, caption="Imagem selecionada", use_container_width=True)
-    # Não precisamos de um 'else' aqui, pois a imagem_visualizada já será None se não houver imagens.
+            st.image(
+                imagem_visualizada.getvalue(),
+                caption=imagem_visualizada.name,
+                width="stretch",
+            )
 
+    with col2:
+        st.subheader("⚡ Gerar Códigos")
+        st.markdown(
+            f"""
+            <div class="section-card">
+                <p class="section-title">{len(imagens_carregadas)} imagem(ns) pronta(s) para conversão</p>
+                <p class="section-caption">
+                    O código em LaTeX e Markdown será gerado e salvo automaticamente no seu histórico.
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-# Variáveis para armazenar as saídas acumuladas de TODAS as imagens (para exibição e download)
-saidas_latex_acumuladas = ''
-saidas_markdown_acumuladas = ''
+        if st.button(
+            "Processar Imagem e Gerar Códigos",
+            key="process_button",
+            type="primary",
+            width="stretch",
+            icon=":material/auto_awesome:",
+        ):
+            saidas_latex_acumuladas = []
+            saidas_markdown_acumuladas = []
+            resultados_para_salvar = []
 
-# <--- ADIÇÃO: Lista para armazenar os resultados de CADA imagem processada para salvar individualmente no Firebase
-resultados_processados_para_salvar = []
+            progresso = st.progress(0, text="Iniciando digitalização...")
+            total = len(imagens_carregadas)
 
-with col2:
-    if imagens_carregadas and len(imagens_carregadas) > 0:
-        if st.button("Processar Imagem e Gerar Códigos", key="process_button", use_container_width=True):
-            # Limpa as variáveis acumuladoras e a lista de resultados a cada novo processamento
-            saidas_latex_acumuladas = ''
-            saidas_markdown_acumuladas = ''
-            resultados_processados_para_salvar = []
+            for i, img in enumerate(imagens_carregadas):
+                file_bytes = img.getvalue()
+                if not file_bytes:
+                    st.warning(f"Nenhum arquivo válido encontrado em '{img.name}'.")
+                    continue
 
-            for i, imagem_carregada_loop in enumerate(imagens_carregadas): # <--- MUDANÇA: Renomeado para clareza
-                if imagem_carregada_loop.getvalue():
-                    with st.spinner(f"Convertendo texto da página {i+1} para Markdown e LaTeX...", show_time=True):
-                        file_bytes_processado = imagem_carregada_loop.getvalue() # <--- MUDANÇA: Obtém os bytes da imagem atual do loop
-                        try:
-                            # A função 'gerar_estruturado' já retorna LaTeX e Markdown estruturados
-                            saida_markdown_unica, saida_latex_unica = gerar_estruturado(file_bytes_processado, type=imagem_carregada_loop.type)
+                progresso.progress(
+                    i / total,
+                    text=f"Convertendo texto da página {i + 1} de {total} ({img.name})...",
+                )
+                try:
+                    md_unico, latex_unico = gerar_estruturado(
+                        file_bytes,
+                        type=img.type or "image/png",
+                        modelo=MODELO_PADRAO,
+                    )
+                    saidas_markdown_acumuladas.append(md_unico)
+                    saidas_latex_acumuladas.append(latex_unico)
+                    resultados_para_salvar.append(
+                        {
+                            "imagem_bytes": file_bytes,
+                            "saida_markdown": md_unico,
+                            "saida_latex": latex_unico,
+                            "nome_arquivo": img.name,
+                        }
+                    )
+                except Exception as e:
+                    st.error(f"Erro ao processar a imagem '{img.name}': {e}")
 
-                            # Acumula para exibição e download final
-                            saidas_markdown_acumuladas += saida_markdown_unica + "\n\n"
-                            saidas_latex_acumuladas += saida_latex_unica + "\n\n"
+            progresso.progress(1.0, text="Conversão concluída!")
 
-                            # <--- ADIÇÃO: Armazena os resultados de CADA imagem na lista para salvar no Firebase
-                            resultados_processados_para_salvar.append({
-                                'imagem_bytes': file_bytes_processado,
-                                'saida_markdown': saida_markdown_unica,
-                                'saida_latex': saida_latex_unica,
-                                'markdown_estruturado': saida_markdown_unica, # 'gerar_estruturado' já produz o formato estruturado
-                                'latex_estruturado': saida_latex_unica        # 'gerar_estruturado' já produz o formato estruturado
-                            })
+            if resultados_para_salvar:
+                st.session_state["resultado_markdown"] = "\n\n---\n\n".join(
+                    saidas_markdown_acumuladas
+                )
+                st.session_state["resultado_latex"] = "\n\n% --- Próxima Página ---\n\n".join(
+                    saidas_latex_acumuladas
+                )
+                st.session_state["resultado_paginas"] = len(resultados_para_salvar)
 
-                        except Exception as e:
-                            st.error(f"Erro ao processar a imagem '{imagem_carregada_loop.name}': {e}") # <--- MUDANÇA: Mensagem de erro mais específica
-                else:
-                    st.warning(f"Nenhum arquivo válido foi carregado para processamento na imagem '{imagem_carregada_loop.name}'.") # <--- MUDANÇA: Mensagem de aviso mais específica
-
-            # Exibir o resultado em LaTeX (agora as saídas acumuladas)
-            st.markdown("---")
-            st.subheader("Visualização dos Códigos Gerados (todos):") # <--- MUDANÇA: Título para clareza
-            st.markdown(saidas_markdown_acumuladas)
-
-            # <--- ADIÇÃO: Bloco para salvar no Firebase após processar TODAS as imagens
-            # Verifica se o usuário está logado e se há resultados para salvar
-            if hasattr(st, 'user') and st.user and resultados_processados_para_salvar:
-                with st.spinner("Salvando resultados no histórico do Firebase...", show_time=True):
-                    for resultado in resultados_processados_para_salvar:
-                        try:
+                if hasattr(st, "user") and st.user.is_logged_in:
+                    with st.spinner("Salvando resultados no histórico do Firebase..."):
+                        for res in resultados_para_salvar:
                             salvar_saidas(
-                                markdown=resultado['saida_markdown'],
-                                latex=resultado['saida_latex'],
-                                markdown_estruturado=resultado['markdown_estruturado'],
-                                latex_estruturado=resultado['latex_estruturado'],
-                                imagem_bytes=resultado['imagem_bytes']
+                                markdown=res["saida_markdown"],
+                                latex=res["saida_latex"],
+                                markdown_estruturado=res["saida_markdown"],
+                                latex_estruturado=res["saida_latex"],
+                                imagem_bytes=res["imagem_bytes"],
+                                modelo=MODELO_PADRAO,
+                                nome_arquivo=res["nome_arquivo"],
                             )
-                        except Exception as e:
-                            st.error(f"Erro ao salvar um dos resultados no Firebase: {e}")
-                st.success("Resultados salvos com sucesso no seu histórico!")
-            elif not (hasattr(st, 'user') and st.user): # Verifica se o objeto st.user existe e se o usuário está logado
-                st.warning("Faça login para que seus resultados sejam salvos no histórico.")
-            # else: Se não há resultados processados, não faz nada.
+                    st.toast("Resultados salvos com sucesso no seu histórico!", icon="✅")
 
+md_final = st.session_state.get("resultado_markdown", "")
+latex_final = st.session_state.get("resultado_latex", "")
 
-# As variáveis `saida_final_latex` e `saida_final_markdown` devem usar as acumuladas para download
-saida_final_latex = saidas_latex_acumuladas
-saida_final_markdown = saidas_markdown_acumuladas
+if md_final or latex_final:
+    st.divider()
 
+    qtd_paginas = st.session_state.get("resultado_paginas", 1)
+    qtd_equacoes = _contar_equacoes(md_final)
+    qtd_chars = len(latex_final or md_final)
 
-st.divider()
-with st.spinner("Preparando downloads e exibição final...", show_time=True, width = "stretch"): # <--- MUDANÇA: Mensagem de spinner
-    try:
-        col3, col4 = st.columns(2)
+    st.markdown(
+        f"""
+        <div class="stat-grid">
+            <div class="stat-card">
+                <div class="stat-label">Páginas</div>
+                <div class="stat-value">{qtd_paginas}</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Equações</div>
+                <div class="stat-value">{qtd_equacoes}</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Caracteres</div>
+                <div class="stat-value">{qtd_chars:,}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
-        with col3:
-            # <--- MUDANÇA: Usa a variável acumulada para display e download
-            if saidas_latex_acumuladas:
-                st.subheader('Código LaTeX Gerado (acumulado):') # <--- MUDANÇA: Título para clareza
-                st.code(saidas_latex_acumuladas, language='latex', line_numbers=True, height=300)
-                st.download_button(
-                        label="Baixar código LaTeX",
-                        data=saida_final_latex,
-                        file_name="relatorio.txt",
-                        mime="text/plain",
-                        use_container_width=True,
-                        key ='download_latex'
-                    )
+    tab_preview, tab_latex, tab_md = st.tabs(
+        ["👁️ Visualização Renderizada", "📐 Código LaTeX (.tex)", "📝 Código Markdown (.md)"]
+    )
 
-        with col4:
-            # <--- MUDANÇA: Usa a variável acumulada para display e download
-            if saidas_markdown_acumuladas:
-                st.subheader('Código Markdown Gerado (acumulado):') # <--- MUDANÇA: Título para clareza
-                st.code(saidas_markdown_acumuladas, language='markdown', line_numbers=True, height=300)
-                st.download_button(
-                    label="Baixar código Markdown",
-                    data=saida_final_markdown,
-                    file_name="texto.md",
-                    mime="text/markdown",
-                    use_container_width=True,
-                    key ='download_markdown'
-                    )
-    except Exception as e:
-        st.error(f"Erro ao gerar os códigos para download/exibição: {e}") # <--- MUDANÇA: Mensagem de erro mais específica
+    with tab_preview:
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.markdown(md_final)
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    with tab_latex:
+        c_copy, c_down = st.columns(2)
+        with c_copy:
+            botao_copiar_js(latex_final, label="Copiar código LaTeX", btn_id="copy_latex_main")
+        with c_down:
+            st.download_button(
+                label="Baixar código LaTeX",
+                data=latex_final,
+                file_name="relatorio.tex",
+                mime="application/x-tex",
+                width="stretch",
+                key="download_latex",
+                icon=":material/download:",
+            )
+        st.code(latex_final, language="latex", line_numbers=True, height=360)
+
+    with tab_md:
+        c_copy, c_down = st.columns(2)
+        with c_copy:
+            botao_copiar_js(md_final, label="Copiar código Markdown", btn_id="copy_md_main")
+        with c_down:
+            st.download_button(
+                label="Baixar código Markdown",
+                data=md_final,
+                file_name="texto.md",
+                mime="text/markdown",
+                width="stretch",
+                key="download_markdown",
+                icon=":material/download:",
+            )
+        st.code(md_final, language="markdown", line_numbers=True, height=360)
