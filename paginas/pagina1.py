@@ -15,7 +15,7 @@ def _contar_equacoes(texto_md: str) -> int:
 st.markdown(
     """
     <div class="hero-banner">
-        <div class="hero-badge">✍️ Gemini 4 Hydrogen</div>
+        <div class="hero-badge">✍️ Gemini 3.5 Flash-Lite</div>
         <h1 class="hero-title">Transforme seus textos escritos em formato LaTeX</h1>
         <p class="hero-subtitle">
             Pensado para monitores, professores, alunos e pesquisadores: envie fotos de anotações

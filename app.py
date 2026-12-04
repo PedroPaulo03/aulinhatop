@@ -27,7 +27,7 @@ else:
     st.markdown(
         """
         <div class="hero-banner">
-            <div class="hero-badge">✨ Powered by Gemini 4 Hydrogen</div>
+            <div class="hero-badge">✨ Powered by Gemini 3.5 Flash-Lite</div>
             <h1 class="hero-title">Mestre Digitalizador</h1>
             <p class="hero-subtitle">
                 Bem-vindo ao seu escrivão especializado! Transforme anotações manuscritas com fórmulas

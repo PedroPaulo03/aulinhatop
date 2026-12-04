@@ -19,8 +19,8 @@ from pydantic import BaseModel, Field
 # ==============================================================================
 # Configuração do Modelo Gemini
 # ==============================================================================
-MODELO_PADRAO = "gemini-4-hydrogen"
-MODELO_FALLBACK = "gemini-3.5-flash-lite"
+MODELO_PADRAO = "gemini-3.5-flash-lite"
+MODELO_FALLBACK = "gemini-3.1-flash-lite"
 
 
 class ResultadoDigitalizacao(BaseModel):
