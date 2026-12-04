@@ -411,7 +411,7 @@ def injetar_js_interativo() -> None:
         })();
         </script>
         """,
-        height=0,
+        height=1,
     )
 
 
